@@ -198,4 +198,106 @@ final class ReportExporterTests: XCTestCase {
         XCTAssertEqual(ReportExporter.redact("\(home)/Library/Caches", home: home), "~/Library/Caches")
         XCTAssertEqual(ReportExporter.redact("/Applications/Foo.app", home: home), "/Applications/Foo.app")
     }
+
+    func testSummaryIncludesNeedsAttentionCount() {
+        let failingStartup = ScanItem(
+            category: .startup,
+            title: "Failing launch item: com.example.broken",
+            detail: "launchctl reports exit 1.",
+            impactLabel: "exit 1",
+            impactBytes: nil,
+            risk: .caution,
+            action: .disableLaunchItem(label: "com.example.broken"),
+            evidence: "launchctl list"
+        )
+        let hungApp = ScanItem(
+            category: .processes,
+            title: "HungApp",
+            detail: "PID 99 · 500 MB resident.",
+            impactLabel: "500 MB",
+            impactBytes: Int64(500_000_000),
+            risk: .caution,
+            action: .killProcess(pid: 99, name: "HungApp"),
+            evidence: "ps",
+            isUnresponsive: true
+        )
+
+        let cleanMarkdown = ReportExporter.markdown(
+            for: report(items: [cacheItem]),
+            includesProtectedFolders: true
+        )
+        XCTAssertTrue(cleanMarkdown.contains("- Needs attention: 0"))
+
+        let attentionMarkdown = ReportExporter.markdown(
+            for: report(items: [failingStartup, hungApp]),
+            includesProtectedFolders: true
+        )
+        XCTAssertTrue(attentionMarkdown.contains("- Needs attention: 2"))
+    }
+
+    func testOptionalDeltaRendersChangesSectionAndRedactsPaths() {
+        let withoutDelta = ReportExporter.markdown(
+            for: report(items: [cacheItem]),
+            includesProtectedFolders: true
+        )
+        XCTAssertFalse(withoutDelta.contains("## Changes since last scan"))
+
+        let delta = ScanDelta(
+            previousTimestamp: Date(timeIntervalSince1970: 1_000),
+            diskUsedDeltaBytes: Int64(1_800_000_000),
+            topGrowingCache: ScanDelta.CacheGrowth(
+                title: "\(home)/Library/Developer/Xcode/DerivedData",
+                deltaBytes: Int64(1_200_000_000)
+            ),
+            newStartupLabels: ["\(home)/Library/LaunchAgents/com.example.plist"]
+        )
+
+        let withDelta = ReportExporter.markdown(
+            for: report(items: [cacheItem]),
+            includesProtectedFolders: true,
+            delta: delta
+        )
+
+        XCTAssertTrue(withDelta.contains("## Changes since last scan"))
+        XCTAssertTrue(withDelta.contains("~/Library/Developer/Xcode/DerivedData"))
+        XCTAssertTrue(withDelta.contains("~/Library/LaunchAgents/com.example.plist"))
+        XCTAssertFalse(withDelta.contains(home + "/Library/"))
+    }
+
+    func testProcessCpuAndUnresponsiveStatusRenderCleanly() {
+        let busyHung = ScanItem(
+            category: .processes,
+            title: "VideoEditor",
+            detail: "PID 123 · 1.2 GB resident.",
+            impactLabel: "1.2 GB",
+            impactBytes: Int64(1_200_000_000),
+            risk: .caution,
+            action: .killProcess(pid: 123, name: "VideoEditor"),
+            evidence: "ps",
+            cpuPercent: 84.6,
+            isUnresponsive: true
+        )
+        let idleApp = ScanItem(
+            category: .processes,
+            title: "Notes",
+            detail: "PID 456 · 80 MB resident.",
+            impactLabel: "80 MB",
+            impactBytes: Int64(80_000_000),
+            risk: .safe,
+            action: .killProcess(pid: 456, name: "Notes"),
+            evidence: "ps",
+            cpuPercent: 2.1,
+            isUnresponsive: false
+        )
+
+        let markdown = ReportExporter.markdown(
+            for: report(items: [busyHung, idleApp]),
+            includesProtectedFolders: true
+        )
+
+        XCTAssertTrue(markdown.contains("**[Caution] VideoEditor** — 1.2 GB · 85% CPU"))
+        XCTAssertTrue(markdown.contains("  - Status: Not responding"))
+        XCTAssertTrue(markdown.contains("**[Safe] Notes** — 80 MB\n"))
+        XCTAssertFalse(markdown.contains("2% CPU"))
+    }
 }

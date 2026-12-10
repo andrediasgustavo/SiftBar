@@ -182,6 +182,135 @@ final class StartupCollectorTests: XCTestCase {
         )
     }
 
+    func testValidPlistWithExistingAppResolvesFriendlyNameBundlePathAndRunAtLoad() throws {
+        let root = try makeTemporaryDirectory()
+        let launchAgents = root.appendingPathComponent("LaunchAgents", isDirectory: true)
+        try FileManager.default.createDirectory(at: launchAgents, withIntermediateDirectories: true)
+
+        let appBundle = root.appendingPathComponent("MyApp.app", isDirectory: true)
+        let executable = appBundle.appendingPathComponent("Contents/MacOS/MyApp")
+        try FileManager.default.createDirectory(
+            at: executable.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("#!/bin/sh\n".utf8).write(to: executable)
+
+        try writePlist(
+            [
+                "Label": "com.example.myapp.helper",
+                "ProgramArguments": [executable.path, "--login"],
+                "RunAtLoad": true
+            ],
+            named: "com.example.myapp.helper.plist",
+            in: launchAgents
+        )
+
+        let items = StartupCollector.launchItems(in: [launchAgents.path])
+
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].title, "MyApp (com.example.myapp.helper)")
+        XCTAssertEqual(items[0].appBundlePath, appBundle.path)
+        XCTAssertTrue(items[0].detail.contains("Starts at login"))
+        XCTAssertEqual(items[0].impactLabel, "launch agent")
+        XCTAssertEqual(items[0].risk, .safe)
+    }
+
+    func testValidPlistWithMissingExecutableInUserLaunchAgentsIsFlaggedAsOrphan() throws {
+        let launchAgents = try makeTemporaryDirectory()
+        let missingExecutable = "/Applications/DeletedApp.app/Contents/MacOS/DeletedApp"
+
+        try writePlist(
+            [
+                "Label": "com.example.deleted",
+                "Program": missingExecutable,
+                "RunAtLoad": true
+            ],
+            named: "com.example.deleted.plist",
+            in: launchAgents
+        )
+
+        let items = StartupCollector.launchItems(in: [launchAgents.path])
+
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].title, "Orphaned launch item: DeletedApp")
+        XCTAssertEqual(items[0].impactLabel, "missing app")
+        XCTAssertEqual(items[0].risk, .caution)
+        XCTAssertTrue(items[0].detail.contains(missingExecutable))
+        XCTAssertEqual(items[0].action, .disableLaunchItem(label: "com.example.deleted"))
+        XCTAssertFalse(items[0].requiresAdmin)
+    }
+
+    func testSystemLibraryLaunchDaemonWithMissingExecutableIsNotFlaggedAsActionableOrphan() throws {
+        let daemonPlistPath = "/Library/LaunchDaemons/com.example.sysdaemon.plist"
+        let plistData = try PropertyListSerialization.data(
+            fromPropertyList: [
+                "Label": "com.example.sysdaemon",
+                "Program": "/Applications/MissingDaemonApp.app/Contents/MacOS/MissingDaemonApp",
+                "KeepAlive": true
+            ],
+            format: .xml,
+            options: 0
+        )
+        let mockFM = MockStartupFileManager(
+            directories: ["/Library/LaunchDaemons": ["com.example.sysdaemon.plist"]],
+            files: [daemonPlistPath: plistData]
+        )
+
+        let items = StartupCollector.launchItems(
+            in: ["/Library/LaunchDaemons"],
+            fileManager: mockFM
+        )
+
+        XCTAssertEqual(items.count, 1)
+        XCTAssertFalse(items[0].title.hasPrefix("Orphaned launch item:"))
+        XCTAssertEqual(items[0].title, "MissingDaemonApp (com.example.sysdaemon)")
+        XCTAssertEqual(items[0].impactLabel, "launch daemon")
+        XCTAssertEqual(items[0].risk, .caution)
+        XCTAssertTrue(items[0].requiresAdmin)
+        XCTAssertFalse(items[0].canBeChanged)
+    }
+
+    func testFriendlyNameResolvesFromAppInventoryAssociatedBundleID() throws {
+        let launchAgents = try makeTemporaryDirectory()
+        let helper = launchAgents.appendingPathComponent("helper-bin")
+        try Data("bin".utf8).write(to: helper)
+
+        try writePlist(
+            [
+                "Label": "com.example.background.agent",
+                "Program": helper.path,
+                "AssociatedBundleIdentifiers": ["com.example.FancyApp"],
+                "KeepAlive": true
+            ],
+            named: "com.example.background.agent.plist",
+            in: launchAgents
+        )
+
+        let inventory = AppInventory(
+            apps: [
+                AppInventory.App(
+                    name: "Fancy App",
+                    bundleID: "com.example.FancyApp",
+                    path: "/Applications/Fancy App.app",
+                    source: .applications
+                )
+            ],
+            receipts: [],
+            caskTokens: [],
+            isIncomplete: false
+        )
+
+        let items = StartupCollector.launchItems(
+            in: [launchAgents.path],
+            inventory: inventory
+        )
+
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].title, "Fancy App (com.example.background.agent)")
+        XCTAssertEqual(items[0].appBundlePath, "/Applications/Fancy App.app")
+        XCTAssertTrue(items[0].detail.contains("Kept running in background"))
+    }
+
     // MARK: - Helpers
 
     private func makeTemporaryDirectory() throws -> URL {
@@ -196,5 +325,36 @@ final class StartupCollectorTests: XCTestCase {
 
     private func writeFile(named name: String, in directory: URL) throws {
         try Data("test".utf8).write(to: directory.appendingPathComponent(name))
+    }
+
+    private func writePlist(_ contents: [String: Any], named name: String, in directory: URL) throws {
+        let data = try PropertyListSerialization.data(fromPropertyList: contents, format: .xml, options: 0)
+        try data.write(to: directory.appendingPathComponent(name))
+    }
+}
+
+private final class MockStartupFileManager: FileManager {
+    private let directories: [String: [String]]
+    private let files: [String: Data]
+
+    init(directories: [String: [String]], files: [String: Data]) {
+        self.directories = directories
+        self.files = files
+        super.init()
+    }
+
+    override func contentsOfDirectory(atPath path: String) throws -> [String] {
+        if let entries = directories[path] {
+            return entries
+        }
+        throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoSuchFileError)
+    }
+
+    override func contents(atPath path: String) -> Data? {
+        files[path]
+    }
+
+    override func fileExists(atPath path: String) -> Bool {
+        files[path] != nil || directories[path] != nil
     }
 }

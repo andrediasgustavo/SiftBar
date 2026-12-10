@@ -162,6 +162,206 @@ final class CleanupWhitelistTests: XCTestCase {
         XCTAssertFalse(CleanupWhitelist.allowsLeftover("/Library/Application Support/Foo", home: home.path))
     }
 
+    // MARK: - App Uninstaller Components
+
+    func testAllowsValidUninstallComponentsForAllKinds() throws {
+        let home = try makeHome()
+        let siftBarBundle = "/Applications/SiftBar.app"
+
+        XCTAssertTrue(CleanupWhitelist.allowsUninstallComponent(
+            "/Applications/Example.app",
+            kind: .appBundle,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertTrue(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Applications/UserApp.app").path,
+            kind: .appBundle,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertTrue(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Application Support/Example").path,
+            kind: .appSupport,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertTrue(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Caches/com.example.app").path,
+            kind: .cache,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertTrue(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Preferences/com.example.app.plist").path,
+            kind: .preferences,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertTrue(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Saved Application State/com.example.app.savedState").path,
+            kind: .savedState,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertTrue(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Logs/Example").path,
+            kind: .logs,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertTrue(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/WebKit/com.example.app").path,
+            kind: .webkit,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertTrue(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/HTTPStorages/com.example.app").path,
+            kind: .httpStorages,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertTrue(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Containers/com.example.app").path,
+            kind: .container,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertTrue(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/LaunchAgents/com.example.app.plist").path,
+            kind: .launchAgent,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+    }
+
+    func testUninstallWhitelistRejectsSystemAppleHiddenTraversalNestedAndSelf() throws {
+        let home = try makeHome()
+        let siftBarBundle = home.appendingPathComponent("Applications/SiftBar.app").path
+
+        // SiftBar itself
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            siftBarBundle,
+            kind: .appBundle,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+
+        // System apps and com.apple.*
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            "/System/Applications/Notes.app",
+            kind: .appBundle,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            "/Applications/com.apple.Example.app",
+            kind: .appBundle,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Preferences/com.apple.finder.plist").path,
+            kind: .preferences,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/LaunchAgents/com.apple.agent.plist").path,
+            kind: .launchAgent,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Application Support/Safari").path,
+            kind: .appSupport,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Containers/com.apple.Photos").path,
+            kind: .container,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+
+        // Hidden, nested, wrong suffix, traversal, outside root
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Caches/.hidden").path,
+            kind: .cache,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Caches/Example/Nested").path,
+            kind: .cache,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            "/Applications/NotAnApp",
+            kind: .appBundle,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Preferences/com.example.app.txt").path,
+            kind: .preferences,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Saved Application State/com.example.app").path,
+            kind: .savedState,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/LaunchAgents/com.example.app.sh").path,
+            kind: .launchAgent,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Library/Caches/Foo/../Bar").path,
+            kind: .cache,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+        XCTAssertFalse(CleanupWhitelist.allowsUninstallComponent(
+            home.appendingPathComponent("Documents/Important.app").path,
+            kind: .appBundle,
+            home: home.path,
+            currentBundlePath: siftBarBundle
+        ))
+    }
+
+    func testSafeUninstallComponentToTrashRejectsSymlinks() throws {
+        let home = try makeHome()
+        let caches = home.appendingPathComponent("Library/Caches", isDirectory: true)
+        let target = caches.appendingPathComponent("com.example.real", isDirectory: true)
+        let link = caches.appendingPathComponent("com.example.link", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        XCTAssertTrue(CleanupWhitelist.allowsUninstallComponent(
+            link.path,
+            kind: .cache,
+            home: home.path
+        ))
+        XCTAssertFalse(CleanupWhitelist.isSafeUninstallComponentToTrash(
+            link.path,
+            kind: .cache,
+            home: home.path
+        ))
+        XCTAssertTrue(CleanupWhitelist.isSafeUninstallComponentToTrash(
+            target.path,
+            kind: .cache,
+            home: home.path
+        ))
+    }
+
     private func makeHome() throws -> URL {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("SiftBarTests-\(UUID().uuidString)", isDirectory: true)

@@ -48,4 +48,22 @@ final class DashboardWindowController {
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
+
+    func show(
+        state: AppState,
+        section: AppSection?,
+        storageTab: StorageTab? = nil,
+        startupTab: StartupTab? = nil,
+        confirmItem: ScanItem? = nil
+    ) {
+        if let section {
+            state.requestNavigation(
+                to: section,
+                storageTab: storageTab,
+                startupTab: startupTab,
+                confirmItem: confirmItem
+            )
+        }
+        show(state: state)
+    }
 }

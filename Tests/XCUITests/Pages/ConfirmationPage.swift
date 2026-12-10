@@ -9,8 +9,14 @@ struct ConfirmationPage {
     var cancelButton: XCUIElement { app.buttons["sheet.cancel"] }
     var confirmButton: XCUIElement { app.buttons["sheet.confirm"] }
 
-    func waitToOpen(expectedConfirmLabel: String? = nil) {
-        base.require(title, timeout: 10)
+    func titleElement(actionCount: Int) -> XCUIElement {
+        let text = actionCount == 1 ? "Review 1 Action" : "Review \(actionCount) Actions"
+        return app.staticTexts[text]
+    }
+
+    func waitToOpen(actionCount: Int = 1, expectedConfirmLabel: String? = nil) {
+        let sheetTitle = titleElement(actionCount: actionCount)
+        base.require(sheetTitle, timeout: 10)
         base.require(cancelButton, timeout: 5)
         base.assertLabel(cancelButton, "Cancel")
 
@@ -22,9 +28,10 @@ struct ConfirmationPage {
     }
 
     /// Cancels and waits for the sheet to close. Nothing is executed.
-    func cancelAndWaitToClose() {
+    func cancelAndWaitToClose(actionCount: Int = 1) {
+        let sheetTitle = titleElement(actionCount: actionCount)
         cancelButton.click()
-        XCTAssertTrue(title.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(sheetTitle.waitForNonExistence(timeout: 10))
     }
 }
 

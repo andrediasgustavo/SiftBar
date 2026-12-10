@@ -14,8 +14,15 @@ struct DiskSpaceSummary: Equatable {
     struct Part: Identifiable, Equatable {
         let title: String
         let bytes: Int64
+        let revealPath: String?
 
         var id: String { title }
+
+        init(title: String, bytes: Int64, revealPath: String? = nil) {
+            self.title = title
+            self.bytes = bytes
+            self.revealPath = revealPath
+        }
     }
 
     struct Group: Identifiable, Equatable {
@@ -37,13 +44,38 @@ struct DiskSpaceSummary: Equatable {
     let usedBytes: Int64
     let freeBytes: Int64
     let totalBytes: Int64
+    /// Measured bytes in the user's Trash extracted from "System & other".
+    let trashBytes: Int64
+
+    init(
+        groups: [Group],
+        usedBytes: Int64,
+        freeBytes: Int64,
+        totalBytes: Int64,
+        trashBytes: Int64 = 0
+    ) {
+        self.groups = groups
+        self.usedBytes = usedBytes
+        self.freeBytes = freeBytes
+        self.totalBytes = totalBytes
+        self.trashBytes = trashBytes
+    }
 
     static let empty = DiskSpaceSummary(
         groups: [],
         usedBytes: 0,
         freeBytes: 0,
-        totalBytes: 0
+        totalBytes: 0,
+        trashBytes: 0
     )
+
+    static func extractTrashBytes(from items: [ScanItem]) -> Int64 {
+        guard let systemOther = items.first(where: { $0.isBreakdown && $0.title == "System & other" }),
+              let trash = systemOther.children.first(where: { $0.title == "Trash" }) else {
+            return 0
+        }
+        return max(0, trash.impactBytes ?? 0)
+    }
 
     static func make(
         items: [ScanItem],
@@ -53,6 +85,7 @@ struct DiskSpaceSummary: Equatable {
         let breakdown = items.filter(\.isBreakdown)
         var partsByKind: [Kind: [Part]] = [:]
         var rawBytes: Int64 = 0
+        var trashBytes: Int64 = 0
 
         for item in breakdown {
             guard let kind = kind(for: item.title) else { continue }
@@ -60,9 +93,48 @@ struct DiskSpaceSummary: Equatable {
             rawBytes += bytes
             guard bytes > 0 else { continue }
 
-            partsByKind[kind, default: []].append(
-                Part(title: friendlyPartTitle(item.title), bytes: bytes)
-            )
+            if item.title == "System & other", !item.children.isEmpty {
+                var promotedTotal: Int64 = 0
+
+                for child in item.children {
+                    let childBytes = max(0, child.impactBytes ?? 0)
+                    guard childBytes > 0 else { continue }
+
+                    switch child.title {
+                    case "Homebrew", "Homebrew (Intel)":
+                        partsByKind[.apps, default: []].append(
+                            Part(title: child.title, bytes: childBytes, revealPath: child.revealPath)
+                        )
+                        promotedTotal += childBytes
+                    case "Cloud storage":
+                        let targetKind: Kind = includesProtectedFolders ? .files : .appData
+                        partsByKind[targetKind, default: []].append(
+                            Part(title: child.title, bytes: childBytes, revealPath: child.revealPath)
+                        )
+                        promotedTotal += childBytes
+                    case "Trash":
+                        trashBytes = childBytes
+                        let targetKind: Kind = includesProtectedFolders ? .files : .appData
+                        partsByKind[targetKind, default: []].append(
+                            Part(title: child.title, bytes: childBytes, revealPath: child.revealPath)
+                        )
+                        promotedTotal += childBytes
+                    default:
+                        break
+                    }
+                }
+
+                let remainingSystemOther = max(0, bytes - promotedTotal)
+                if remainingSystemOther > 0 {
+                    partsByKind[.system, default: []].append(
+                        Part(title: friendlyPartTitle(item.title), bytes: remainingSystemOther)
+                    )
+                }
+            } else {
+                partsByKind[kind, default: []].append(
+                    Part(title: friendlyPartTitle(item.title), bytes: bytes, revealPath: item.revealPath)
+                )
+            }
         }
 
         // Small categories are omitted from the map, and a failed probe can
@@ -111,7 +183,8 @@ struct DiskSpaceSummary: Equatable {
             groups: groups,
             usedBytes: used,
             freeBytes: disk.importantFreeBytes,
-            totalBytes: disk.totalBytes
+            totalBytes: disk.totalBytes,
+            trashBytes: trashBytes
         )
     }
 

@@ -177,12 +177,10 @@ enum ReviewPage: Hashable {
 }
 
 final class ReviewPageModel: ObservableObject {
-    @Published var selection: ReviewPage = .overview
-
-    var category: ItemCategory? {
-        if case .category(let category) = selection { return category }
-        return nil
-    }
+    @Published var section: AppSection = .overview
+    @Published var storageTab: StorageTab = .cleanable
+    @Published var startupTab: StartupTab = .all
+    @Published var activitySort: ActivitySort = .memory
 }
 
 /// Tracks which grouped-process rows are expanded.

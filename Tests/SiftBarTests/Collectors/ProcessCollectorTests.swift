@@ -307,4 +307,137 @@ final class ProcessCollectorTests: XCTestCase {
         XCTAssertEqual(items[0].category, .processes)
         XCTAssertTrue(items[0].title.hasSuffix("processes running"))
     }
+
+    func testParsesSixColumnPSFormatWithStateAndCPU() {
+        let output = """
+          1234 S    andre   2048000  12.5 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          5678 R+   andre     51200  95,3 /usr/local/bin/worker tool
+          9012 T    andre     10240   0.0 /Applications/Hung.app/Contents/MacOS/Hung
+          9013 Z    andre         0   0.0 /usr/local/bin/zombie
+        """
+
+        let entries = ProcessCollector.parse(output)
+
+        XCTAssertEqual(entries.count, 4)
+        XCTAssertEqual(entries[0].state, "S")
+        XCTAssertEqual(entries[0].cpuPercent, 12.5, accuracy: 0.001)
+        XCTAssertEqual(entries[0].command, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+
+        XCTAssertEqual(entries[1].state, "R+")
+        XCTAssertEqual(entries[1].cpuPercent, 95.3, accuracy: 0.001)
+        XCTAssertEqual(entries[1].command, "/usr/local/bin/worker tool")
+
+        XCTAssertEqual(entries[2].state, "T")
+        XCTAssertTrue(entries[2].isUnresponsive)
+        XCTAssertEqual(entries[3].state, "Z")
+        XCTAssertTrue(entries[3].isUnresponsive)
+        XCTAssertFalse(entries[0].isUnresponsive)
+        XCTAssertFalse(entries[1].isUnresponsive)
+    }
+
+    func testHighCPUProcessIsIncludedEvenBelowMinimumBytes() {
+        let entries = [
+            ProcessCollector.Entry(
+                pid: 400,
+                user: "andre",
+                bytes: 20 * 1024 * 1024,
+                command: "/usr/local/bin/runaway",
+                state: "R",
+                cpuPercent: 85.4
+            ),
+            ProcessCollector.Entry(
+                pid: 401,
+                user: "andre",
+                bytes: 20 * 1024 * 1024,
+                command: "/usr/local/bin/idle",
+                state: "S",
+                cpuPercent: 1.0
+            )
+        ]
+
+        let items = ProcessCollector.items(from: entries)
+
+        XCTAssertEqual(items.map(\.title), ["2 processes running", "runaway"])
+        XCTAssertEqual(items[1].cpuPercent ?? 0, 85.4, accuracy: 0.001)
+        XCTAssertTrue(items[1].detail.contains("85% CPU"))
+    }
+
+    func testSmallUserAppIsIncludedInVisibleGroups() {
+        let entries = [
+            ProcessCollector.Entry(
+                pid: 500,
+                user: "andre",
+                bytes: 60 * 1024 * 1024,
+                command: "/Applications/Spotify.app/Contents/MacOS/Spotify",
+                state: "S",
+                cpuPercent: 2.0
+            )
+        ]
+
+        let visible = ProcessCollector.visibleGroups(from: ProcessCollector.groups(from: entries))
+
+        XCTAssertEqual(visible.map(\.name), ["Spotify"])
+        XCTAssertEqual(visible.first?.appBundlePath, "/Applications/Spotify.app")
+    }
+
+    func testStoppedAndZombieStatesMarkGroupsUnresponsive() {
+        let entries = [
+            ProcessCollector.Entry(
+                pid: 600,
+                user: "andre",
+                bytes: 25 * 1024 * 1024,
+                command: "/usr/local/bin/paused-job",
+                state: "T",
+                cpuPercent: 0
+            ),
+            ProcessCollector.Entry(
+                pid: 601,
+                user: "andre",
+                bytes: 25 * 1024 * 1024,
+                command: "/usr/local/bin/zombie-job",
+                state: "Z+",
+                cpuPercent: 0
+            ),
+            ProcessCollector.Entry(
+                pid: 602,
+                user: "andre",
+                bytes: 200 * 1024 * 1024,
+                command: "/usr/local/bin/normal-job",
+                state: "I",
+                cpuPercent: 0
+            )
+        ]
+
+        let items = ProcessCollector.items(from: entries)
+        let paused = items.first { $0.title == "paused-job" }
+        let zombie = items.first { $0.title == "zombie-job" }
+        let normal = items.first { $0.title == "normal-job" }
+
+        XCTAssertEqual(paused?.isUnresponsive, true)
+        XCTAssertEqual(zombie?.isUnresponsive, true)
+        XCTAssertEqual(normal?.isUnresponsive, false)
+    }
+
+    func testAppBundlePathExtractionPrefersMainAppExecutable() {
+        let entries = [
+            ProcessCollector.Entry(
+                pid: 700,
+                user: "andre",
+                bytes: 50 * 1024 * 1024,
+                command: "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"
+            ),
+            ProcessCollector.Entry(
+                pid: 701,
+                user: "andre",
+                bytes: 120 * 1024 * 1024,
+                command: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            )
+        ]
+
+        let group = ProcessCollector.groups(from: entries).first
+        XCTAssertEqual(group?.appBundlePath, "/Applications/Google Chrome.app")
+
+        let item = group.map(ProcessCollector.item(for:))
+        XCTAssertEqual(item?.appBundlePath, "/Applications/Google Chrome.app")
+    }
 }

@@ -55,6 +55,8 @@ final class LargeConsumersCollectorTests: XCTestCase {
         XCTAssertEqual(items[0].risk, .caution)
         XCTAssertEqual(items[0].action, .none)
         XCTAssertFalse(items[0].canBeChanged)
+        XCTAssertTrue(items[0].isInformational)
+        XCTAssertEqual(items[0].revealURL?.path, "/Users/tester/Documents/Archive")
     }
 
     func testTitleDistinguishesFilesFromFolders() {
@@ -119,6 +121,68 @@ final class LargeConsumersCollectorTests: XCTestCase {
 
         XCTAssertEqual(items.map(\.title), ["Large file: large.bin"])
         XCTAssertEqual(items.first?.revealURL?.standardizedFileURL.path, large.standardizedFileURL.path)
+    }
+
+    func testOldInstallerItemsIncludeAgedLargeInstallersOnlyAndAreReadOnly() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SiftBarTests-\(UUID().uuidString)", isDirectory: true)
+        let downloads = base.appendingPathComponent("Downloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: base)
+        }
+
+        let now = Date()
+        let oldDate = now.addingTimeInterval(-45 * 86_400)
+        let recentDate = now.addingTimeInterval(-5 * 86_400)
+
+        let oldDmg = downloads.appendingPathComponent("OldApp.dmg")
+        let oldPkg = downloads.appendingPathComponent("LegacyTool.PKG")
+        let recentDmg = downloads.appendingPathComponent("FreshApp.dmg")
+        let tinyDmg = downloads.appendingPathComponent("Tiny.dmg")
+        let oldZip = downloads.appendingPathComponent("Archive.zip")
+
+        // Use sparse/small data with a smaller test minimumBytes, or real 50 MB?
+        // Using 1 MB payload with minimumBytes: 1_000_000 keeps tests fast, and
+        // also check default threshold constant is 50_000_000.
+        XCTAssertEqual(LargeConsumersCollector.installerMinimumBytes, 50_000_000)
+        XCTAssertEqual(LargeConsumersCollector.installerMinimumAgeDays, 30)
+
+        try Data(repeating: 0x11, count: 1_500_000).write(to: oldDmg)
+        try Data(repeating: 0x22, count: 1_200_000).write(to: oldPkg)
+        try Data(repeating: 0x33, count: 1_500_000).write(to: recentDmg)
+        try Data(repeating: 0x44, count: 1_000).write(to: tinyDmg)
+        try Data(repeating: 0x55, count: 1_500_000).write(to: oldZip)
+
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: oldDmg.path)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: oldPkg.path)
+        try FileManager.default.setAttributes([.modificationDate: recentDate], ofItemAtPath: recentDmg.path)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: tinyDmg.path)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: oldZip.path)
+
+        let items = LargeConsumersCollector.oldInstallerItems(
+            in: downloads.path,
+            now: now,
+            minimumBytes: 1_000_000,
+            minimumAgeDays: 30,
+            home: base.path
+        )
+
+        XCTAssertEqual(items.map(\.title), [
+            "Old installer: OldApp.dmg",
+            "Old installer: LegacyTool.PKG"
+        ])
+        XCTAssertEqual(items.map(\.impactBytes), [Int64(1_500_000), Int64(1_200_000)])
+        for item in items {
+            XCTAssertEqual(item.category, .disk)
+            XCTAssertEqual(item.risk, .caution)
+            XCTAssertEqual(item.action, .none)
+            XCTAssertTrue(item.isInformational)
+            XCTAssertFalse(item.canBeChanged)
+            XCTAssertNotNil(item.revealPath)
+            XCTAssertTrue(item.detail.contains("~/Downloads/"))
+            XCTAssertTrue(item.detail.contains("45 days old"))
+        }
     }
 
     // MARK: - Helpers

@@ -1,39 +1,54 @@
 import Foundation
 
-/// Pure presentation rules for the menu bar popover.
+/// Pure presentation rules for the menu bar popover and status label.
 ///
-/// Kept outside the view so the status dot and label can be unit-tested: a
-/// custom `HStack`/`Image` does not survive the native `.menu` style, so the
-/// dot must remain an emoji inside the text.
+/// Kept outside the view so the status dot and label can be unit-tested and
+/// remain consistent with `AttentionSummary`.
 enum MenuStatus {
-    static func dot(isScanning: Bool, isApplying: Bool, report: ScanReport?) -> String {
+    static func dot(
+        isScanning: Bool,
+        isApplying: Bool,
+        report: ScanReport?,
+        items: [ScanItem]? = nil
+    ) -> String {
         if isScanning || isApplying { return "🟠" }
         guard let report else { return "⚪️" }
 
-        let findings = report.items.filter { !$0.isInformational }
-        if findings.contains(where: { $0.risk == .dangerous }) { return "🔴" }
-        if findings.contains(where: { $0.risk == .caution }) { return "🟠" }
+        let summary = AttentionSummary.make(report: report, items: items)
+        if summary.hasCritical { return "🔴" }
+        if summary.hasWarning { return "🟠" }
         return "🟢"
     }
 
-    static func text(isScanning: Bool, isApplying: Bool, report: ScanReport?) -> String {
+    static func text(
+        isScanning: Bool,
+        isApplying: Bool,
+        report: ScanReport?,
+        items: [ScanItem]? = nil
+    ) -> String {
         if isScanning { return "Analyzing…" }
         if isApplying { return "Applying…" }
         guard let report else { return "Ready to analyze" }
 
-        let findings = report.items.filter { !$0.isInformational }
-        let review = findings.filter { $0.risk != .safe }.count
-        if review == 0 {
-            return "All clear · \(findings.count) findings"
+        let summary = AttentionSummary.make(report: report, items: items)
+        if summary.attentionCount > 0 {
+            let noun = summary.attentionCount == 1 ? "item needs" : "items need"
+            return "\(summary.attentionCount) \(noun) attention"
         }
-
-        return "\(review) need review · \(findings.count) findings"
+        if summary.safeCleanableBytes >= 1_000_000_000 {
+            return "All clear · \(formatDisk(summary.safeCleanableBytes)) safe to clean"
+        }
+        return "All clear"
     }
 
     static func analyzeLabel(isScanning: Bool, isApplying: Bool) -> String {
         if isScanning { return "Analyzing…" }
         if isApplying { return "Applying…" }
         return "Run Analysis"
+    }
+
+    private static func formatDisk(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }
 

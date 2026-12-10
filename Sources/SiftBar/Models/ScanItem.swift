@@ -98,6 +98,35 @@ enum LeftoverConfidence: String, Sendable, Equatable, CaseIterable {
     }
 }
 
+/// Component of an installed application discovered by the app uninstaller.
+enum UninstallComponentKind: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case appBundle
+    case appSupport
+    case cache
+    case preferences
+    case savedState
+    case logs
+    case webkit
+    case httpStorages
+    case container
+    case launchAgent
+
+    var label: String {
+        switch self {
+        case .appBundle: return "App Bundle"
+        case .appSupport: return "App Data"
+        case .cache: return "Cache"
+        case .preferences: return "Preferences"
+        case .savedState: return "Saved State"
+        case .logs: return "Logs"
+        case .webkit: return "WebKit Data"
+        case .httpStorages: return "HTTP Storage"
+        case .container: return "Container"
+        case .launchAgent: return "Login Agent"
+        }
+    }
+}
+
 enum ItemAction: Sendable, Equatable {
     case none
     case killProcess(pid: Int32, name: String)
@@ -109,6 +138,9 @@ enum ItemAction: Sendable, Equatable {
     /// installed. This is user data, not a cache, so it has its own action and
     /// a stricter confirmation path.
     case trashLeftover(path: String, bytes: Int64)
+    /// One component of an app selected in the App Uninstaller (the `.app`
+    /// bundle itself or one of its Library support/preference/cache entries).
+    case trashAppComponent(path: String, kind: UninstallComponentKind, bytes: Int64)
     /// One iOS/iPadOS simulator device. Deletion goes through Apple's `simctl`
     /// so CoreSimulator stays consistent; it is not a manual Trash move.
     case deleteSimulator(udid: String, name: String, path: String, bytes: Int64)
@@ -120,7 +152,7 @@ enum ItemAction: Sendable, Equatable {
     /// category view showing the same path even when a rescan mints new IDs.
     var targetPath: String? {
         switch self {
-        case .deletePath(let path, _), .trashLeftover(let path, _):
+        case .deletePath(let path, _), .trashLeftover(let path, _), .trashAppComponent(let path, _, _):
             return path
         case .deleteSimulator(_, _, let path, _):
             return path
@@ -165,6 +197,14 @@ struct ScanItem: Identifiable, Equatable, Sendable {
     /// Optional folder a read-only row can reveal in Finder (for example the
     /// Trash or CloudStorage rows inside "System & other").
     let revealPath: String?
+    /// Optional instantaneous CPU percentage for process items.
+    let cpuPercent: Double?
+    /// Whether an app process is currently unresponsive (beachballing).
+    let isUnresponsive: Bool
+    /// Enclosing `.app` bundle path when known, used to resolve real app icons.
+    let appBundlePath: String?
+    /// Optional explicit key for persisting user-ignored items across rescans.
+    let stableKey: String?
 
     init(
         id: UUID = UUID(),
@@ -183,7 +223,11 @@ struct ScanItem: Identifiable, Equatable, Sendable {
         isSlowRefresh: Bool = false,
         children: [ScanItem] = [],
         leftoverConfidence: LeftoverConfidence? = nil,
-        revealPath: String? = nil
+        revealPath: String? = nil,
+        cpuPercent: Double? = nil,
+        isUnresponsive: Bool = false,
+        appBundlePath: String? = nil,
+        stableKey: String? = nil
     ) {
         self.id = id
         self.category = category
@@ -202,6 +246,10 @@ struct ScanItem: Identifiable, Equatable, Sendable {
         self.children = children
         self.leftoverConfidence = leftoverConfidence
         self.revealPath = revealPath
+        self.cpuPercent = cpuPercent
+        self.isUnresponsive = isUnresponsive
+        self.appBundlePath = appBundlePath
+        self.stableKey = stableKey
     }
 
     /// Dangerous items are informational only; even if a collector attaches an
@@ -214,13 +262,66 @@ struct ScanItem: Identifiable, Equatable, Sendable {
     /// never be added together in a single "reclaimable" number.
     var reclaimDomain: ReclaimDomain? {
         switch action {
-        case .deletePath, .trashLeftover, .deleteSimulator, .deleteUnavailableSimulators:
+        case .deletePath, .trashLeftover, .trashAppComponent, .deleteSimulator, .deleteUnavailableSimulators:
             return .disk
         case .killProcess:
             return .memory
         case .none, .disableLaunchItem, .enableLaunchItem, .stopService:
             return nil
         }
+    }
+
+    /// Deterministic identifier that survives UUID regeneration across rescans,
+    /// used for features like persistent item ignoring.
+    var effectiveStableKey: String {
+        if let stableKey, !stableKey.isEmpty {
+            return stableKey
+        }
+        if let path = action.targetPath ?? revealPath {
+            return "\(category.rawValue):\(path)"
+        }
+        switch action {
+        case .disableLaunchItem(let label), .enableLaunchItem(let label):
+            return "startup:\(label)"
+        case .stopService(let name):
+            return "service:\(name)"
+        case .killProcess(_, let name):
+            return "process:\(name.lowercased())"
+        case .deleteUnavailableSimulators:
+            return "caches:unavailable-simulators"
+        case .deleteSimulator(let udid, _, _, _):
+            return "caches:sim:\(udid)"
+        case .none, .deletePath, .trashLeftover, .trashAppComponent:
+            return "\(category.rawValue):\(title.lowercased())"
+        }
+    }
+
+    /// Impact string formatted for row display, adding "RAM" to process memory
+    /// totals so memory figures are never mistaken for disk usage.
+    var formattedImpact: String {
+        guard category == .processes,
+              !impactLabel.isEmpty,
+              !impactLabel.hasSuffix("RAM"),
+              !impactLabel.localizedCaseInsensitiveContains("process") else {
+            return impactLabel
+        }
+        return "\(impactLabel) RAM"
+    }
+
+    /// Contextual human-friendly status label for the row's right-edge badge.
+    var displayStatusLabel: String {
+        if isProtected { return "Protected" }
+        if requiresAdmin { return "Admin required" }
+        if isUnresponsive { return "Not responding" }
+        if let cpu = cpuPercent, cpu >= 80 { return "High CPU" }
+        if category == .leftovers && leftoverConfidence == .low { return "Read-only" }
+        if isInformational {
+            return (revealURL != nil || category == .disk) ? "Read-only" : "Info"
+        }
+        if category == .caches && canBeChanged && risk == .safe { return "Safe to clean" }
+        if category == .caches && canBeChanged && risk == .caution { return "Review first" }
+        if category == .leftovers && canBeChanged { return "Review first" }
+        return risk.label
     }
 }
 

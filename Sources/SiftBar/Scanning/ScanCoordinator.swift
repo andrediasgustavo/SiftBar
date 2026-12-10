@@ -78,7 +78,13 @@ enum ScanCoordinator {
                         includeProtectedFolders: includeProtectedFolders
                     )
                 ),
-                PlannedCollector(step: 4, collector: LargeAppDataCollector())
+                PlannedCollector(step: 4, collector: LargeAppDataCollector()),
+                PlannedCollector(
+                    step: 4,
+                    collector: DevArtifactsCollector(
+                        includeProtectedFolders: includeProtectedFolders
+                    )
+                )
             ]
 
             items.append(contentsOf: await collect(slowPlan) { completed, total, finishedSteps in

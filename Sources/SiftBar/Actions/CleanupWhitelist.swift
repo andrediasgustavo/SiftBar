@@ -16,6 +16,11 @@ enum CleanupWhitelist {
             "\(home)/Library/Caches/Homebrew",
             "\(home)/Library/Developer/CoreSimulator/Caches",
             "\(home)/Library/Caches",
+            "\(home)/Library/pnpm/store",
+            "\(home)/.bun/install/cache",
+            "\(home)/.cache/uv",
+            "\(home)/.cargo/registry/cache",
+            "\(home)/go/pkg/mod/cache",
             "/Library/Developer/CoreSimulator/Caches"
         ]
     }
@@ -57,6 +62,106 @@ enum CleanupWhitelist {
         return true
     }
 
+    /// App uninstaller components get strict parent-directory and naming checks
+    /// per component kind. Only immediate children of the known user/app roots
+    /// are allowed, never `/System/*`, `com.apple.*`, hidden entries, traversal,
+    /// or SiftBar's own bundle.
+    static func allowsUninstallComponent(
+        _ path: String,
+        kind: UninstallComponentKind,
+        home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+        currentBundlePath: String = Bundle.main.bundlePath
+    ) -> Bool {
+        guard path.hasPrefix("/"),
+              !path.split(separator: "/").contains("..") else {
+            return false
+        }
+
+        let candidate = URL(fileURLWithPath: path)
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+            .path
+
+        guard candidate != "/System", !candidate.hasPrefix("/System/") else {
+            return false
+        }
+
+        if !currentBundlePath.isEmpty {
+            let resolvedBundle = URL(fileURLWithPath: currentBundlePath)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+                .path
+            if candidate == resolvedBundle || candidate.hasPrefix(resolvedBundle + "/") {
+                return false
+            }
+        }
+
+        let allowedParents = uninstallParentDirectories(for: kind, home: home)
+        var matchedRelative: String?
+
+        for parent in allowedParents {
+            let resolvedParent = URL(fileURLWithPath: parent)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+                .path
+            if candidate.hasPrefix(resolvedParent + "/") {
+                matchedRelative = String(candidate.dropFirst(resolvedParent.count + 1))
+                break
+            }
+        }
+
+        guard let relative = matchedRelative,
+              !relative.isEmpty,
+              !relative.contains("/"),
+              !relative.hasPrefix("."),
+              !relative.lowercased().hasPrefix("com.apple.") else {
+            return false
+        }
+
+        switch kind {
+        case .appBundle:
+            return relative.hasSuffix(".app")
+        case .appSupport:
+            return !OrphanCollector.isSystemOwned(relative)
+        case .cache, .logs, .webkit, .httpStorages:
+            return true
+        case .preferences, .launchAgent:
+            return relative.hasSuffix(".plist")
+        case .savedState:
+            return relative.hasSuffix(".savedState")
+        case .container:
+            return !SensitivePaths.mediaNames.contains(relative.lowercased())
+        }
+    }
+
+    private static func uninstallParentDirectories(
+        for kind: UninstallComponentKind,
+        home: String
+    ) -> [String] {
+        switch kind {
+        case .appBundle:
+            return ["/Applications", "\(home)/Applications"]
+        case .appSupport:
+            return ["\(home)/Library/Application Support"]
+        case .cache:
+            return ["\(home)/Library/Caches"]
+        case .preferences:
+            return ["\(home)/Library/Preferences"]
+        case .savedState:
+            return ["\(home)/Library/Saved Application State"]
+        case .logs:
+            return ["\(home)/Library/Logs"]
+        case .webkit:
+            return ["\(home)/Library/WebKit"]
+        case .httpStorages:
+            return ["\(home)/Library/HTTPStorages"]
+        case .container:
+            return ["\(home)/Library/Containers"]
+        case .launchAgent:
+            return ["\(home)/Library/LaunchAgents"]
+        }
+    }
+
     /// Roots are passed explicitly so tests can use a temporary directory.
     static func allows(_ path: String, roots: [String]) -> Bool {
         guard path.hasPrefix("/") else { return false }
@@ -94,6 +199,23 @@ enum CleanupWhitelist {
         home: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) -> Bool {
         guard allowsLeftover(path, home: home) else { return false }
+        return isNotSymbolicLink(path)
+    }
+
+    static func isSafeUninstallComponentToTrash(
+        _ path: String,
+        kind: UninstallComponentKind,
+        home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+        currentBundlePath: String = Bundle.main.bundlePath
+    ) -> Bool {
+        guard allowsUninstallComponent(
+            path,
+            kind: kind,
+            home: home,
+            currentBundlePath: currentBundlePath
+        ) else {
+            return false
+        }
         return isNotSymbolicLink(path)
     }
 
