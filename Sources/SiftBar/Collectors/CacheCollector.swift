@@ -127,6 +127,15 @@ struct CacheCollector: Collector {
         case "Google": return "Google Chrome"
         case "com.spotify.client": return "Spotify"
         case "copilot": return "Copilot"
+        case "Yarn": return "Yarn"
+        case "pip": return "pip"
+        case "CocoaPods": return "CocoaPods"
+        case "org.swift.swiftpm": return "Swift Package Manager"
+        case "Firefox": return "Firefox"
+        case "Slack": return "Slack"
+        case "Discord": return "Discord"
+        case "Notion": return "Notion"
+        case "Cursor": return "Cursor"
         default: return folder
         }
     }
@@ -175,6 +184,11 @@ struct CacheCollector: Collector {
             ),
             Target(name: "Gradle", path: "\(home)/.gradle/caches", risk: .safe),
             Target(name: "Homebrew", path: "\(home)/Library/Caches/Homebrew", risk: .safe),
+            Target(name: "pnpm store", path: "\(home)/Library/pnpm/store", risk: .safe),
+            Target(name: "Bun", path: "\(home)/.bun/install/cache", risk: .safe),
+            Target(name: "uv", path: "\(home)/.cache/uv", risk: .safe),
+            Target(name: "Cargo registry", path: "\(home)/.cargo/registry/cache", risk: .safe),
+            Target(name: "Go modules", path: "\(home)/go/pkg/mod/cache", risk: .safe),
             Target(
                 name: "CoreSimulator (user)",
                 path: "\(home)/Library/Developer/CoreSimulator/Caches",

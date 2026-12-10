@@ -5,11 +5,16 @@ final class CacheCollectorTests: XCTestCase {
     func testTargetsCoverKnownCaches() {
         let targets = CacheCollector.targets(home: "/Users/tester")
 
-        XCTAssertEqual(targets.count, 9)
+        XCTAssertEqual(targets.count, 14)
         XCTAssertEqual(targets.first?.name, "npm")
         XCTAssertEqual(targets.first?.path, "/Users/tester/.npm/_cacache")
         XCTAssertEqual(targets.first?.risk, .safe)
         XCTAssertTrue(targets.contains { $0.name == "Homebrew" && $0.risk == .safe })
+        XCTAssertTrue(targets.contains { $0.name == "pnpm store" && $0.path == "/Users/tester/Library/pnpm/store" && $0.risk == .safe })
+        XCTAssertTrue(targets.contains { $0.name == "Bun" && $0.path == "/Users/tester/.bun/install/cache" && $0.risk == .safe })
+        XCTAssertTrue(targets.contains { $0.name == "uv" && $0.path == "/Users/tester/.cache/uv" && $0.risk == .safe })
+        XCTAssertTrue(targets.contains { $0.name == "Cargo registry" && $0.path == "/Users/tester/.cargo/registry/cache" && $0.risk == .safe })
+        XCTAssertTrue(targets.contains { $0.name == "Go modules" && $0.path == "/Users/tester/go/pkg/mod/cache" && $0.risk == .safe })
         XCTAssertTrue(targets.contains { $0.name == "General" && $0.risk == .caution })
         XCTAssertTrue(targets.contains { $0.path == "/Library/Developer/CoreSimulator/Caches" })
     }
@@ -199,5 +204,17 @@ final class CacheCollectorTests: XCTestCase {
             items[0].warning,
             "Google Chrome is running. Quit it before moving this cache to the Trash."
         )
+    }
+
+    func testCacheDisplayNameCoversDeveloperAndAppFriendlyNames() {
+        XCTAssertEqual(CacheCollector.cacheDisplayName(for: "Yarn"), "Yarn")
+        XCTAssertEqual(CacheCollector.cacheDisplayName(for: "pip"), "pip")
+        XCTAssertEqual(CacheCollector.cacheDisplayName(for: "CocoaPods"), "CocoaPods")
+        XCTAssertEqual(CacheCollector.cacheDisplayName(for: "org.swift.swiftpm"), "Swift Package Manager")
+        XCTAssertEqual(CacheCollector.cacheDisplayName(for: "Firefox"), "Firefox")
+        XCTAssertEqual(CacheCollector.cacheDisplayName(for: "Slack"), "Slack")
+        XCTAssertEqual(CacheCollector.cacheDisplayName(for: "Discord"), "Discord")
+        XCTAssertEqual(CacheCollector.cacheDisplayName(for: "Notion"), "Notion")
+        XCTAssertEqual(CacheCollector.cacheDisplayName(for: "Cursor"), "Cursor")
     }
 }

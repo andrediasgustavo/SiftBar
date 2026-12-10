@@ -8,10 +8,12 @@ enum ReportExporter {
         for report: ScanReport,
         version: String = appVersion(),
         includesProtectedFolders: Bool,
-        generatedAt: Date = Date()
+        generatedAt: Date = Date(),
+        delta: ScanDelta? = nil
     ) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let metrics = ReviewMetrics.make(visible: report.items, all: report.items)
+        let attention = AttentionSummary.make(report: report)
 
         var lines: [String] = []
         lines.append("# SiftBar report")
@@ -23,12 +25,20 @@ enum ReportExporter {
         lines.append("## Summary")
         lines.append("")
         lines.append("- Findings: \(metrics.findings) (\(metrics.needReview) need review)")
+        lines.append("- Needs attention: \(attention.attentionCount)")
         lines.append("- Caution: \(metrics.caution) · Dangerous: \(metrics.dangerous) · Informational: \(metrics.informational)")
         lines.append("- Disk space SiftBar can move to the Trash: \(bytes(metrics.diskReclaimableBytes))")
         lines.append("- Memory SiftBar can release by quitting apps: \(memoryBytes(metrics.memoryReleasableBytes))")
         lines.append("- Disk: \(bytes(report.disk.usedBytes)) used of \(bytes(report.disk.totalBytes))")
         lines.append("- Memory: \(memoryBytes(Int64(report.memory.usedBytes))) used of \(memoryBytes(Int64(report.memory.totalBytes))) · pressure \(report.memory.pressure.label)")
         lines.append("")
+
+        if let delta, !delta.headline.isEmpty {
+            lines.append("## Changes since last scan")
+            lines.append("")
+            lines.append("- \(inline(redact(delta.headline, home: home)))")
+            lines.append("")
+        }
 
         let findings = report.items.filter { !$0.isInformational && !$0.isBreakdown }
         lines.append("## Findings")
@@ -118,7 +128,17 @@ enum ReportExporter {
 
             for item in batch.sorted(by: { ($0.impactBytes ?? 0) > ($1.impactBytes ?? 0) }) {
                 let label = item.isInformational ? "Info" : item.risk.label
-                lines.append("- **[\(label)] \(inline(redact(item.title, home: home)))** — \(item.impactLabel)")
+                let cpuSuffix: String
+                if let cpu = item.cpuPercent, cpu >= 5 {
+                    cpuSuffix = " · \(Int(cpu.rounded()))% CPU"
+                } else {
+                    cpuSuffix = ""
+                }
+                lines.append("- **[\(label)] \(inline(redact(item.title, home: home)))** — \(item.impactLabel)\(cpuSuffix)")
+
+                if item.isUnresponsive {
+                    lines.append("  - Status: Not responding")
+                }
 
                 if let confidence = item.leftoverConfidence {
                     lines.append("  - Confidence: \(confidence.label)")

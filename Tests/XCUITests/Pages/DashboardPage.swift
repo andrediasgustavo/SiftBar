@@ -57,16 +57,41 @@ struct DashboardPage {
         row.click()
     }
 
-    /// The key numbers every report must show.
+    func openSection(_ identifier: String, title: String) {
+        let fullID = identifier.hasPrefix("sidebar.") ? identifier : "sidebar.\(identifier)"
+        let sidebarItem = app.descendants(matching: .any)[fullID].firstMatch
+        if sidebarItem.waitForExistence(timeout: 3), sidebarItem.isHittable {
+            sidebarItem.click()
+            return
+        }
+        openPage(title)
+    }
+
+    func selectStorageTab(_ title: String) {
+        let tab = base.control([app.radioButtons, app.buttons], identifier: title, label: title)
+        base.require(tab, timeout: 10)
+        tab.click()
+    }
+
+    /// The Overview health cards and attention summary shown for a loaded report.
     func verifyOverviewStats() {
-        base.require(base.textContaining("Found 25 items"), timeout: 10)
-        base.require(base.textContaining("Findings"), timeout: 5)
-        base.require(base.textContaining("Need review"), timeout: 5)
-        base.require(base.textContaining("Disk available"), timeout: 5)
+        base.require(base.textContaining("Scanned in 1.2s"), timeout: 10)
+        base.require(app.buttons["overview.card.storage"], timeout: 5)
+        base.require(app.buttons["overview.card.activity"], timeout: 5)
+        base.require(app.buttons["overview.card.startup"], timeout: 5)
+        base.require(base.textContaining("Worth your attention"), timeout: 5)
     }
 
     func row(_ title: String) -> XCUIElement {
         app.staticTexts[title]
+    }
+
+    func detailsToggle(for title: String) -> XCUIElement {
+        app.buttons["row.details.\(title)"]
+    }
+
+    var ignoredFooterButton: XCUIElement {
+        base.linkOrButton("sidebar.ignored")
     }
 
     func selectRow(_ title: String) {

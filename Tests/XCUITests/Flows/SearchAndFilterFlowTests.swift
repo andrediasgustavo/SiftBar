@@ -1,12 +1,12 @@
 import XCTest
 
-/// Search and risk-filter flows in the review list.
+/// Search, risk/confidence filters, and ignore/restore flows.
 final class SearchAndFilterFlowTests: SiftBarFlowTestCase {
     func testSearchFiltersCacheRows() {
         let app = AppLauncher.launchDemo(["--demo-page", "caches"])
         let dashboard = DashboardPage(app: app)
 
-        dashboard.waitToLoad(page: "Caches")
+        dashboard.waitToLoad(page: "Storage")
         dashboard.base.require(dashboard.row("Design Helper cache"), timeout: 15)
 
         let search = dashboard.searchField
@@ -29,16 +29,16 @@ final class SearchAndFilterFlowTests: SiftBarFlowTestCase {
         let app = AppLauncher.launchDemo(["--demo-page", "leftovers"])
         let dashboard = DashboardPage(app: app)
 
-        dashboard.waitToLoad(page: "Leftovers")
+        dashboard.waitToLoad(page: "Storage")
         dashboard.base.require(app.staticTexts["Possible leftover: OldApp"], timeout: 15)
 
         let high = dashboard.confidenceLabel(of: "Possible leftover: OldApp")
         dashboard.base.require(high, timeout: 10)
-        dashboard.base.assertValueContains(high, "High")
+        dashboard.base.assertValueContains(high, "High confidence")
 
         let low = dashboard.confidenceLabel(of: "Possible leftover: JetBrains")
         dashboard.base.require(low, timeout: 10)
-        dashboard.base.assertValueContains(low, "Low")
+        dashboard.base.assertValueContains(low, "Low confidence")
 
         // Low confidence is review-only: there is no checkbox to select it.
         XCTAssertFalse(
@@ -66,10 +66,10 @@ final class SearchAndFilterFlowTests: SiftBarFlowTestCase {
     }
 
     func testRiskFilterNarrowsTheListAndResetRestoresIt() {
-        let app = AppLauncher.launchDemo()
+        let app = AppLauncher.launchDemo(["--demo-page", "caches"])
         let dashboard = DashboardPage(app: app)
 
-        dashboard.waitToLoad()
+        dashboard.waitToLoad(page: "Storage")
         dashboard.base.require(app.staticTexts["Xcode DerivedData"], timeout: 15)
 
         let picker = dashboard.riskPicker
@@ -96,5 +96,36 @@ final class SearchAndFilterFlowTests: SiftBarFlowTestCase {
 
         dashboard.base.require(app.staticTexts["Xcode DerivedData"], timeout: 10)
         XCTAssertEqual(picker.value as? String, "All risks")
+    }
+
+    func testIgnoreAndRestoreHidesItemAndRecoversIt() {
+        let app = AppLauncher.launchDemo(["--demo-page", "caches"])
+        let dashboard = DashboardPage(app: app)
+
+        dashboard.waitToLoad(page: "Storage")
+        dashboard.base.require(dashboard.row("npm cache"), timeout: 15)
+
+        dashboard.base.require(dashboard.detailsToggle(for: "npm cache"), timeout: 10).click()
+        dashboard.base.require(app.buttons["Ignore item"], timeout: 10).click()
+
+        XCTAssertTrue(
+            app.staticTexts["npm cache"].waitForNonExistence(timeout: 10),
+            "ignored item must disappear from the active list"
+        )
+
+        let ignoredFooter = dashboard.ignoredFooterButton
+        dashboard.base.require(ignoredFooter, timeout: 10)
+        dashboard.base.assertValueContains(ignoredFooter, "Ignored (1)")
+        ignoredFooter.click()
+
+        dashboard.base.require(app.staticTexts["Ignored Items"], timeout: 10)
+        let restore = app.buttons["ignored.restore.npm cache"]
+        dashboard.base.require(restore, timeout: 5).click()
+
+        let done = app.buttons["ignored.done"]
+        dashboard.base.require(done, timeout: 5).click()
+        XCTAssertTrue(app.staticTexts["Ignored Items"].waitForNonExistence(timeout: 10))
+
+        dashboard.base.require(dashboard.row("npm cache"), timeout: 10)
     }
 }

@@ -42,8 +42,14 @@ struct BasePage {
     /// link and falls back to a button, by identifier.
     func linkOrButton(_ identifier: String, timeout: TimeInterval = 10) -> XCUIElement {
         let link = app.links[identifier]
-        if link.exists { return link }
-        return require(app.buttons[identifier], timeout: timeout)
+        let button = app.buttons[identifier]
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if link.exists { return link }
+            if button.exists { return button }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return require(link.exists ? link : button, timeout: 0.5)
     }
 
     /// Menus and pickers keep working even when SwiftUI moves the identifier

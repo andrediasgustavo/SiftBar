@@ -100,6 +100,104 @@ final class ActionExecutorTests: XCTestCase {
         XCTAssertEqual(item.reclaimDomain, .disk)
     }
 
+    func testPreviewVerbBatchTitleAndRevealURLForTrashAppComponent() {
+        let appAction = ItemAction.trashAppComponent(
+            path: "/Applications/Example.app",
+            kind: .appBundle,
+            bytes: 100
+        )
+        let cacheAction = ItemAction.trashAppComponent(
+            path: "/Users/tester/Library/Caches/com.example.app",
+            kind: .cache,
+            bytes: 50
+        )
+
+        XCTAssertEqual(
+            ActionExecutor.preview(for: appAction),
+            "Move app bundle to Trash: /Applications/Example.app"
+        )
+        XCTAssertEqual(ActionExecutor.verb(for: appAction), "Move to Trash")
+        XCTAssertEqual(ActionExecutor.title(for: [item(action: appAction)]), "Move to Trash…")
+        XCTAssertEqual(
+            ActionExecutor.title(for: [item(action: appAction), item(action: cacheAction)]),
+            "Move 2 App Files to Trash…"
+        )
+        XCTAssertEqual(
+            ActionExecutor.confirmTitle(for: [item(action: appAction), item(action: cacheAction)]),
+            "Move 2 App Files to Trash"
+        )
+
+        let scanItem = item(action: appAction, evidence: "/Applications/Example.app")
+        XCTAssertEqual(scanItem.revealURL?.path, "/Applications/Example.app")
+        XCTAssertEqual(scanItem.reclaimDomain, .disk)
+    }
+
+    func testTrashAppComponentRefusesUnsafePaths() async {
+        let unsafePaths: [(String, UninstallComponentKind)] = [
+            ("/System/Applications/Notes.app", .appBundle),
+            ("/Users/tester/Library/Preferences/com.apple.finder.plist", .preferences),
+            ("/tmp/outside/Example.app", .appBundle)
+        ]
+
+        for (path, kind) in unsafePaths {
+            let report = await ActionExecutor.perform(
+                item(action: .trashAppComponent(path: path, kind: kind, bytes: 10))
+            )
+            XCTAssertFalse(report.success, "Expected refusal for \(path)")
+            XCTAssertEqual(report.reclaimedBytes, 0)
+            XCTAssertTrue(report.movedToTrash)
+            XCTAssertTrue(report.message.contains("Refused"))
+        }
+    }
+
+    func testTrashAppComponentInsideWhitelistMovesItToTrash() async throws {
+        let name = "SiftBarAppTest-\(UUID().uuidString)"
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let directory = home
+            .appendingPathComponent("Library/Caches", isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
+        let trashed = home
+            .appendingPathComponent(".Trash", isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
+
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("app cache".utf8).write(to: directory.appendingPathComponent("cache.bin"))
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: trashed)
+        }
+
+        let report = await ActionExecutor.perform(
+            item(
+                action: .trashAppComponent(path: directory.path, kind: .cache, bytes: 9),
+                impactBytes: 9
+            )
+        )
+
+        XCTAssertTrue(report.success, report.message)
+        XCTAssertTrue(report.movedToTrash)
+        XCTAssertEqual(report.reclaimedBytes, 9)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    }
+
+    func testRequiresAdminForTrashAppComponentChecksExistingReadOnlyAppBundle() throws {
+        let directory = try makeTemporaryDirectory()
+        let readOnlyApp = directory.appendingPathComponent("Locked.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: readOnlyApp, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnlyApp.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnlyApp.path)
+        }
+
+        let lockedItem = item(action: .trashAppComponent(path: readOnlyApp.path, kind: .appBundle, bytes: 100))
+        let missingItem = item(action: .trashAppComponent(path: "/Applications/Missing-\(UUID().uuidString).app", kind: .appBundle, bytes: 100))
+        let cacheItem = item(action: .trashAppComponent(path: readOnlyApp.path, kind: .cache, bytes: 100))
+
+        XCTAssertTrue(lockedItem.requiresAdmin)
+        XCTAssertFalse(missingItem.requiresAdmin)
+        XCTAssertFalse(cacheItem.requiresAdmin)
+    }
+
     func testSimulatorDeletionPreviewAndTitle() {
         let action = ItemAction.deleteSimulator(
             udid: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",

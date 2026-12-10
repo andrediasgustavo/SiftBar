@@ -32,6 +32,17 @@ final class AppState: ObservableObject {
     @Published private(set) var hasOpenedAccessSettings = false
     @Published private(set) var isRestarting = false
     @Published var isAccessSheetPresented = false
+    @Published private(set) var ignoredItems: [IgnoredItem] = []
+    @Published private(set) var scanDelta: ScanDelta?
+    @Published var isDeltaDismissed = false
+    @Published var requestedSection: AppSection?
+    @Published var requestedStorageTab: StorageTab?
+    @Published var requestedStartupTab: StartupTab?
+    @Published var requestedQuickConfirmItem: ScanItem?
+    @Published private(set) var liveSnapshot: SystemSnapshot?
+
+    private let ignoreStore: IgnoreStore
+    private let snapshotStore: SnapshotStore
 
     private let onboardingKey = "SiftBar.hasSeenAccessOnboarding"
     #if SIFTBAR_DEMO
@@ -52,10 +63,26 @@ final class AppState: ObservableObject {
 
     /// `refreshAccess: false` keeps UI/snapshot tests deterministic and avoids
     /// probing the user's TCC state when only layout is under test.
-    init(refreshAccess: Bool = true) {
+    init(
+        refreshAccess: Bool = true,
+        ignoreStore: IgnoreStore = IgnoreStore(),
+        snapshotStore: SnapshotStore = SnapshotStore()
+    ) {
+        self.ignoreStore = ignoreStore
+        self.snapshotStore = snapshotStore
+        self.ignoredItems = ignoreStore.load()
         if refreshAccess {
             self.refreshAccess()
         }
+    }
+
+    var ignoredKeys: Set<String> {
+        Set(ignoredItems.map(\.key))
+    }
+
+    var activeItems: [ScanItem] {
+        let ignored = ignoredKeys
+        return (report?.items ?? []).filter { !ignored.contains($0.effectiveStableKey) }
     }
 
     var showsPartialDiskData: Bool {
@@ -188,21 +215,120 @@ final class AppState: ObservableObject {
         let duration = Date().timeIntervalSince(startedAt)
         lastDuration = duration
 
+        if !quick && !result.failedToReadSystem {
+            let currentSnapshot = ScanSnapshotSummary.from(report: result)
+            let store = snapshotStore
+            let previous = await Task.detached(priority: .utility) {
+                store.load()
+            }.value
+            scanDelta = previous.flatMap {
+                ScanDelta.compare(previous: $0, current: currentSnapshot)
+            }
+            isDeltaDismissed = false
+            Task.detached(priority: .utility) {
+                store.save(currentSnapshot)
+            }
+        }
+
         if isPostActionRefresh {
             // Never say "nothing has been changed" right after the user
             // moved items to the Trash; the result card already reports it.
-            status = String(
-                format: "Updated in %.1fs · %d items found",
-                duration,
-                result.items.count
+            status = String(format: "Updated in %.1fs.", duration)
+        } else {
+            status = String(format: "Scanned in %.1fs. Nothing has been changed.", duration)
+        }
+    }
+
+    /// Lightweight live probe used by the menu bar popover when no full scan
+    /// is running. Updates the report's memory/disk counters if a report exists,
+    /// or stores a standalone snapshot otherwise.
+    func refreshQuickSnapshot() async {
+        #if SIFTBAR_DEMO
+        if demoMode { return }
+        #endif
+
+        let snapshot = await SystemProbe.snapshotOrEmpty()
+        guard snapshot.memory.totalBytes > 0 || snapshot.disk.totalBytes > 0 else { return }
+
+        if let current = report {
+            report = ScanReport(
+                generatedAt: current.generatedAt,
+                items: current.items,
+                memory: snapshot.memory,
+                disk: snapshot.disk
             )
         } else {
-            status = String(
-                format: "Found %d items in %.1fs. Nothing has been changed.",
-                result.items.count,
-                duration
-            )
+            liveSnapshot = snapshot
         }
+    }
+
+    func ignore(_ item: ScanItem) {
+        let entry = IgnoredItem(
+            key: item.effectiveStableKey,
+            title: item.title,
+            category: item.category.rawValue
+        )
+        var updated = ignoredItems.filter { $0.key != entry.key }
+        updated.insert(entry, at: 0)
+        ignoredItems = updated
+
+        #if SIFTBAR_DEMO
+        if demoMode { return }
+        #endif
+
+        let store = ignoreStore
+        Task.detached(priority: .utility) {
+            store.add(entry)
+        }
+    }
+
+    func unignore(key: String) {
+        ignoredItems.removeAll { $0.key == key }
+
+        #if SIFTBAR_DEMO
+        if demoMode { return }
+        #endif
+
+        let store = ignoreStore
+        Task.detached(priority: .utility) {
+            store.remove(key: key)
+        }
+    }
+
+    func clearIgnored() {
+        ignoredItems = []
+
+        #if SIFTBAR_DEMO
+        if demoMode { return }
+        #endif
+
+        let store = ignoreStore
+        Task.detached(priority: .utility) {
+            store.clear()
+        }
+    }
+
+    func dismissDelta() {
+        isDeltaDismissed = true
+    }
+
+    func requestNavigation(
+        to section: AppSection,
+        storageTab: StorageTab? = nil,
+        startupTab: StartupTab? = nil,
+        confirmItem: ScanItem? = nil
+    ) {
+        requestedSection = section
+        requestedStorageTab = storageTab
+        requestedStartupTab = startupTab
+        requestedQuickConfirmItem = confirmItem
+    }
+
+    func clearNavigationRequest() {
+        requestedSection = nil
+        requestedStorageTab = nil
+        requestedStartupTab = nil
+        requestedQuickConfirmItem = nil
     }
 
     /// Cancels the running scan. The previous report (if any) is kept and the
@@ -394,9 +520,12 @@ final class AppState: ObservableObject {
     /// Synthetic data for README screenshots. Never used by a normal scan.
     func loadDemoReport() {
         demoMode = true
+        ignoredItems = []
+        scanDelta = nil
+        isDeltaDismissed = false
         report = DemoReport.make()
         lastDuration = 1.2
-        status = "Found \(report?.items.count ?? 0) items in 1.2s. Nothing has been changed."
+        status = "Scanned in 1.2s. Nothing has been changed."
         includesProtectedFolders = true
         accessStatus = .granted
         isAccessSheetPresented = false
@@ -416,7 +545,12 @@ final class AppState: ObservableObject {
             memory: current.memory,
             disk: current.disk
         )
-        status = "Found \(items.count) items in 1.2s. Nothing has been changed."
+        status = "Scanned in 1.2s. Nothing has been changed."
+    }
+
+    func loadDemoDelta() {
+        scanDelta = DemoReport.sampleDelta()
+        isDeltaDismissed = false
     }
     #endif
 

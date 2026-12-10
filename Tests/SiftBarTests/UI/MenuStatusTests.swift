@@ -14,19 +14,68 @@ final class MenuStatusTests: XCTestCase {
         XCTAssertEqual(MenuStatus.dot(isScanning: false, isApplying: false, report: nil), "⚪️")
     }
 
-    func testDotFollowsTheHighestRisk() {
-        XCTAssertEqual(dot(risks: [.safe, .caution]), "🟠")
-        XCTAssertEqual(dot(risks: [.safe, .caution, .dangerous]), "🔴")
-        XCTAssertEqual(dot(risks: [.safe]), "🟢")
+    func testHealthyAppsAndCachesStayGreen() {
+        let report = makeReport(items: [
+            item(category: .caches, title: "Xcode DerivedData", impactBytes: 400_000_000, risk: .safe, action: .deletePath(path: "/tmp/dd", bytes: 400_000_000)),
+            item(category: .caches, title: "Browser Cache", impactBytes: 200_000_000, risk: .caution, action: .deletePath(path: "/tmp/bc", bytes: 200_000_000)),
+            item(category: .processes, title: "Safari", impactBytes: 600_000_000, risk: .safe, action: .killProcess(pid: 101, name: "Safari")),
+            item(category: .processes, title: "WindowServer", impactBytes: 500_000_000, risk: .dangerous, action: .none, isProtected: true)
+        ])
+
+        XCTAssertEqual(MenuStatus.dot(isScanning: false, isApplying: false, report: report), "🟢")
+        XCTAssertEqual(MenuStatus.text(isScanning: false, isApplying: false, report: report), "All clear")
     }
 
-    func testInformationalRowsDoNotChangeTheDot() {
-        let items = [
-            item(risk: .safe),
-            item(risk: .dangerous, informational: true)
-        ]
+    func testInformationalAndProtectedItemsNeverTriggerAlarms() {
+        let report = makeReport(items: [
+            item(category: .startup, title: "Failing helper", risk: .caution, action: .none, isInformational: true),
+            item(
+                category: .startup,
+                title: "Failing daemon",
+                risk: .dangerous,
+                action: .disableLaunchItem(label: "com.apple.daemon"),
+                evidence: "/Library/LaunchDaemons/com.apple.daemon.plist"
+            ),
+            item(category: .disk, title: "System", impactBytes: 20_000_000_000, risk: .dangerous, action: .none, isInformational: true)
+        ])
 
-        XCTAssertEqual(dot(items: items), "🟢")
+        XCTAssertEqual(MenuStatus.dot(isScanning: false, isApplying: false, report: report), "🟢")
+        XCTAssertEqual(MenuStatus.text(isScanning: false, isApplying: false, report: report), "All clear")
+    }
+
+    func testCriticalDiskOrMemoryShowsRedDot() {
+        let fullDiskReport = makeReport(
+            items: [],
+            disk: DiskStats(totalBytes: 100, usedBytes: 92, freeBytes: 8)
+        )
+        XCTAssertEqual(MenuStatus.dot(isScanning: false, isApplying: false, report: fullDiskReport), "🔴")
+        XCTAssertEqual(MenuStatus.text(isScanning: false, isApplying: false, report: fullDiskReport), "1 item needs attention")
+
+        let criticalMemoryReport = makeReport(
+            items: [],
+            memory: MemoryStats(totalBytes: 16, usedBytes: 15, swapUsedBytes: 0, pressure: .critical)
+        )
+        XCTAssertEqual(MenuStatus.dot(isScanning: false, isApplying: false, report: criticalMemoryReport), "🔴")
+        XCTAssertEqual(MenuStatus.text(isScanning: false, isApplying: false, report: criticalMemoryReport), "1 item needs attention")
+    }
+
+    func testWarningSignalsShowOrangeDotAndAttentionCount() {
+        let failingStartup = item(
+            category: .startup,
+            title: "Failing agent (com.example.sync)",
+            risk: .caution,
+            action: .disableLaunchItem(label: "com.example.sync")
+        )
+        let singleWarning = makeReport(items: [failingStartup])
+        XCTAssertEqual(MenuStatus.dot(isScanning: false, isApplying: false, report: singleWarning), "🟠")
+        XCTAssertEqual(MenuStatus.text(isScanning: false, isApplying: false, report: singleWarning), "1 item needs attention")
+
+        let multiWarning = makeReport(
+            items: [failingStartup],
+            disk: DiskStats(totalBytes: 100, usedBytes: 85, freeBytes: 15)
+        )
+        XCTAssertEqual(MenuStatus.dot(isScanning: false, isApplying: false, report: multiWarning), "🟠")
+        XCTAssertEqual(MenuStatus.text(isScanning: false, isApplying: false, report: multiWarning), "2 items need attention")
     }
 
     // MARK: - Status text
@@ -46,31 +95,37 @@ final class MenuStatusTests: XCTestCase {
         )
     }
 
-    func testTextCountsOnlyNonInformationalFindings() {
+    func testTextShowsSafeCleanableAmountWhenAtLeastOneGigabyte() {
+        let safeBytes: Int64 = 2_500_000_000
+        let expectedFormatted = ByteCountFormatter.string(fromByteCount: safeBytes, countStyle: .file)
         let report = makeReport(items: [
-            item(risk: .safe),
-            item(risk: .caution),
-            item(risk: .safe),
-            item(risk: .dangerous, informational: true)
+            item(
+                category: .caches,
+                title: "Xcode DerivedData",
+                impactBytes: safeBytes,
+                risk: .safe,
+                action: .deletePath(path: "/tmp/dd", bytes: safeBytes)
+            )
         ])
 
+        XCTAssertEqual(MenuStatus.dot(isScanning: false, isApplying: false, report: report), "🟢")
         XCTAssertEqual(
             MenuStatus.text(isScanning: false, isApplying: false, report: report),
-            "1 need review · 3 findings"
+            "All clear · \(expectedFormatted) safe to clean"
         )
     }
 
-    func testTextReportsAllClearWhenNothingNeedsReview() {
-        let report = makeReport(items: [
-            item(risk: .safe),
-            item(risk: .safe),
-            item(risk: .safe, informational: true)
-        ])
-
-        XCTAssertEqual(
-            MenuStatus.text(isScanning: false, isApplying: false, report: report),
-            "All clear · 2 findings"
+    func testCustomActiveItemsOverrideFiltersIgnoredWarnings() {
+        let failingStartup = item(
+            category: .startup,
+            title: "Failing agent (com.example.sync)",
+            risk: .caution,
+            action: .disableLaunchItem(label: "com.example.sync")
         )
+        let report = makeReport(items: [failingStartup])
+
+        XCTAssertEqual(MenuStatus.dot(isScanning: false, isApplying: false, report: report, items: []), "🟢")
+        XCTAssertEqual(MenuStatus.text(isScanning: false, isApplying: false, report: report, items: []), "All clear")
     }
 
     func testAnalyzeLabelFollowsTheScanState() {
@@ -88,43 +143,45 @@ final class MenuStatusTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func dot(risks: [Risk]) -> String {
-        dot(items: risks.map { item(risk: $0) })
-    }
-
-    private func dot(items: [ScanItem]) -> String {
-        MenuStatus.dot(
-            isScanning: false,
-            isApplying: false,
-            report: makeReport(items: items)
-        )
-    }
-
-    private func item(risk: Risk, informational: Bool = false) -> ScanItem {
+    private func item(
+        category: ItemCategory = .caches,
+        title: String = "Item",
+        impactBytes: Int64? = nil,
+        risk: Risk,
+        action: ItemAction = .none,
+        evidence: String = "",
+        isInformational: Bool = false,
+        isProtected: Bool = false
+    ) -> ScanItem {
         ScanItem(
-            category: .caches,
-            title: "Item",
+            category: category,
+            title: title,
             detail: "",
             impactLabel: "",
-            impactBytes: nil,
+            impactBytes: impactBytes,
             risk: risk,
-            action: .none,
-            evidence: "",
-            isInformational: informational
+            action: action,
+            evidence: evidence,
+            isInformational: isInformational,
+            isProtected: isProtected
         )
     }
 
-    private func makeReport(items: [ScanItem]) -> ScanReport {
+    private func makeReport(
+        items: [ScanItem],
+        memory: MemoryStats = MemoryStats(
+            totalBytes: 8,
+            usedBytes: 4,
+            swapUsedBytes: 0,
+            pressure: .normal
+        ),
+        disk: DiskStats = DiskStats(totalBytes: 100, usedBytes: 60, freeBytes: 40)
+    ) -> ScanReport {
         ScanReport(
             generatedAt: Date(),
             items: items,
-            memory: MemoryStats(
-                totalBytes: 8,
-                usedBytes: 4,
-                swapUsedBytes: 0,
-                pressure: .normal
-            ),
-            disk: DiskStats(totalBytes: 100, usedBytes: 60, freeBytes: 40)
+            memory: memory,
+            disk: disk
         )
     }
 }

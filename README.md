@@ -18,18 +18,21 @@ exact command SiftBar will run. Nothing happens without your confirmation.
 ## What it does
 
 - **Memory** — an Activity Monitor-style breakdown (app, wired, compressed,
-  cached, free), swap and pressure, plus the apps using the most RAM with a
-  one-click Quit. Memory numbers never get mixed with disk numbers.
+  cached, free), swap and pressure, plus every running app you can quit, sorted
+  by RAM, with a one-click Quit. Memory numbers never get mixed with disk
+  numbers.
 - **Disk** — container-level usage that matches System Settings, a compact
   space map with four plain groups, and a **What you can clean** list of caches
   and reviewed leftovers. Technical details stay behind **Show details** and
   **How SiftBar measured this**.
 - **Startup & login items** — see the launch agents and daemons that start with
   your Mac, and disable the ones you do not recognize.
-- **Heavy processes** — helpers are grouped under the app they belong to, so
-  Chrome, VS Code, and Spotify appear once with their real total. Protected
-  macOS processes are labelled `Protected`, excluded from the review count, and
-  offer Activity Monitor instead of a dead end.
+- **Processes** — every app you can quit appears once with its helpers grouped
+  underneath, even when it is using little memory (a hung app may drop to a few
+  MB). Heavy background processes are listed too. Chrome, VS Code, and Spotify
+  show their real total. Protected macOS processes are labelled `Protected`,
+  excluded from the review count, and offer Activity Monitor instead of a dead
+  end.
 - **Caches** — one row per app cache, with a warning when the app is still
   running. Moving a cache to the Trash is transparent and reversible. iPhone
   device support is a cache too; iOS Simulator storage is itemized, and

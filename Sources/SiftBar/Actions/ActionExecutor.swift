@@ -22,7 +22,7 @@ struct ActionReport: Identifiable, Sendable {
         self.domain = item.reclaimDomain
         self.movedToTrash = {
             switch item.action {
-            case .deletePath, .trashLeftover: return true
+            case .deletePath, .trashLeftover, .trashAppComponent: return true
             default: return false
             }
         }()
@@ -64,6 +64,9 @@ enum ActionExecutor {
         case .trashLeftover(let path, _):
             return "Move leftover app data to Trash: \(path)"
 
+        case .trashAppComponent(let path, let kind, _):
+            return "Move \(kind.label.lowercased()) to Trash: \(path)"
+
         case .deleteSimulator(let udid, let name, _, _):
             return "xcrun simctl delete \(udid)    # \(name)"
 
@@ -103,6 +106,7 @@ enum ActionExecutor {
         case .stopService: return "Stop"
         case .deletePath: return "Move to Trash"
         case .trashLeftover: return "Move to Trash"
+        case .trashAppComponent: return "Move to Trash"
         case .deleteSimulator, .deleteUnavailableSimulators: return "Delete"
         }
     }
@@ -119,6 +123,7 @@ enum ActionExecutor {
             case .stopService: return "Stop Service…"
             case .deletePath: return "Move to Trash…"
             case .trashLeftover: return "Move Leftover to Trash…"
+            case .trashAppComponent: return "Move to Trash…"
             case .deleteSimulator: return "Delete Simulator…"
             case .deleteUnavailableSimulators: return "Delete Unavailable Simulators…"
             }
@@ -145,6 +150,9 @@ enum ActionExecutor {
         }
         if actions.allSatisfy({ if case .trashLeftover = $0 { return true }; return false }) {
             return "Move \(count) Leftovers to Trash\(suffix)"
+        }
+        if actions.allSatisfy({ if case .trashAppComponent = $0 { return true }; return false }) {
+            return "Move \(count) App Files to Trash\(suffix)"
         }
         if actions.allSatisfy({ if case .deleteSimulator = $0 { return true }; return false }) {
             return "Delete \(count) Simulators\(suffix)"
@@ -358,6 +366,38 @@ enum ActionExecutor {
                 return ActionReport(item: item, success: false, message: error.localizedDescription)
             }
 
+        case .trashAppComponent(let path, let kind, _):
+            guard CleanupWhitelist.allowsUninstallComponent(path, kind: kind) else {
+                return ActionReport(
+                    item: item,
+                    success: false,
+                    message: "Refused: \(path) is outside the uninstaller whitelist for \(kind.label.lowercased())."
+                )
+            }
+
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    guard CleanupWhitelist.isSafeUninstallComponentToTrash(path, kind: kind) else {
+                        throw CleanupError.refused(
+                            "Refused: \(path) is outside the uninstaller whitelist for \(kind.label.lowercased())."
+                        )
+                    }
+
+                    try FileManager.default.trashItem(
+                        at: URL(fileURLWithPath: path),
+                        resultingItemURL: nil
+                    )
+                }.value
+
+                return ActionReport(
+                    item: item,
+                    success: true,
+                    message: "Moved \(kind.label.lowercased()) to Trash: \(path). Empty the Trash to free the space."
+                )
+            } catch {
+                return ActionReport(item: item, success: false, message: error.localizedDescription)
+            }
+
         case .deleteSimulator(let udid, let name, _, _):
             // Only a real UUID reaches the command; the argument is never
             // built from a display name or a path.
@@ -456,6 +496,11 @@ extension ScanItem {
             return path.hasPrefix("/Library/")
         case .trashLeftover:
             return false
+        case .trashAppComponent(let path, .appBundle, _):
+            return FileManager.default.fileExists(atPath: path)
+                && !FileManager.default.isWritableFile(atPath: path)
+        case .trashAppComponent:
+            return false
         default:
             return false
         }
@@ -480,6 +525,9 @@ extension ScanItem {
             return URL(fileURLWithPath: path)
 
         case .trashLeftover(let path, _):
+            return URL(fileURLWithPath: path)
+
+        case .trashAppComponent(let path, _, _):
             return URL(fileURLWithPath: path)
 
         case .deleteSimulator(_, _, let path, _):

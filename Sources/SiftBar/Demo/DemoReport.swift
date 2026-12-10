@@ -68,6 +68,16 @@ enum DemoReport {
         ))
         items.append(ScanItem(
             category: .startup,
+            title: "Orphaned launch item: OldSyncHelper",
+            detail: "Points to a missing executable (/Applications/OldSync.app/Contents/MacOS/OldSyncHelper). Safe to disable.",
+            impactLabel: "missing app",
+            impactBytes: nil,
+            risk: .caution,
+            action: .disableLaunchItem(label: "com.example.oldsync"),
+            evidence: "/Users/example/Library/LaunchAgents"
+        ))
+        items.append(ScanItem(
+            category: .startup,
             title: "Disabled launch item: com.example.helper",
             detail: "Disabled with launchctl. Enable it to load it again at login. Registered in /Users/example/Library/LaunchAgents as a launch agent.",
             impactLabel: "disabled",
@@ -81,7 +91,7 @@ enum DemoReport {
         items.append(ScanItem(
             category: .processes,
             title: "184 processes running",
-            detail: "Apps whose processes total at least 150 MB are listed below. Helpers are grouped under the app, sorted by total resident memory.",
+            detail: "Every app you can quit is listed below, even when it uses little memory. Heavy background processes are included too; helpers are grouped under the app and rows are sorted by total resident memory.",
             impactLabel: "184 processes",
             impactBytes: nil,
             risk: .safe,
@@ -119,7 +129,8 @@ enum DemoReport {
                     action: .killProcess(pid: 5152, name: "Design Helper Helper"),
                     evidence: "ps -Ao pid,user,rss,comm"
                 )
-            ]
+            ],
+            cpuPercent: 18.4
         ))
         items.append(ScanItem(
             category: .processes,
@@ -129,7 +140,8 @@ enum DemoReport {
             impactBytes: 612_000_000,
             risk: .safe,
             action: .killProcess(pid: 4242, name: "Example Browser"),
-            evidence: "ps -Ao pid,user,rss,comm"
+            evidence: "ps -Ao pid,user,rss,comm",
+            cpuPercent: 2.1
         ))
 
         // Services
@@ -279,12 +291,26 @@ enum DemoReport {
         items.append(ScanItem(
             category: .disk,
             title: "Large folder: Design Assets",
-            detail: "2.4 GB in ~/Documents/Design Assets. Review in Finder before deleting anything; SiftBar will not remove it for you.",
+            detail: "~/Documents/Design Assets · Personal folder. Review in Finder if you no longer need it.",
             impactLabel: "2.4 GB",
             impactBytes: 2_400_000_000,
             risk: .caution,
             action: .none,
-            evidence: "/Users/example/Documents/Design Assets"
+            evidence: "/Users/example/Documents/Design Assets",
+            isInformational: true,
+            revealPath: "/Users/example/Documents/Design Assets"
+        ))
+        items.append(ScanItem(
+            category: .disk,
+            title: "Old installer: ExampleInstaller.dmg",
+            detail: "~/Downloads/ExampleInstaller.dmg · 94 days old. Review in Finder if already installed.",
+            impactLabel: "640 MB",
+            impactBytes: 640_000_000,
+            risk: .caution,
+            action: .none,
+            evidence: "/Users/example/Downloads/ExampleInstaller.dmg",
+            isInformational: true,
+            revealPath: "/Users/example/Downloads/ExampleInstaller.dmg"
         ))
 
         return ScanReport(
@@ -292,6 +318,18 @@ enum DemoReport {
             items: ScanCoordinator.sort(items),
             memory: memory,
             disk: disk
+        )
+    }
+
+    static func sampleDelta() -> ScanDelta {
+        ScanDelta(
+            previousTimestamp: Date().addingTimeInterval(-3_600 * 6),
+            diskUsedDeltaBytes: Int64(1_800_000_000),
+            topGrowingCache: ScanDelta.CacheGrowth(
+                title: "Xcode DerivedData",
+                deltaBytes: Int64(1_200_000_000)
+            ),
+            newStartupLabels: []
         )
     }
 

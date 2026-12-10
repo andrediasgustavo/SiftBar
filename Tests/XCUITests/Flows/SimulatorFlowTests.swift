@@ -8,7 +8,7 @@ final class SimulatorFlowTests: SiftBarFlowTestCase {
         let dashboard = DashboardPage(app: app)
         let confirmation = ConfirmationPage(app: app)
 
-        dashboard.waitToLoad(page: "Caches")
+        dashboard.waitToLoad(page: "Storage")
         dashboard.base.require(app.staticTexts["iPhone 16 Pro simulator"], timeout: 15)
 
         dashboard.selectRow("iPhone 16 Pro simulator")

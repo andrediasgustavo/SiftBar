@@ -113,4 +113,174 @@ final class DiskSpaceSummaryTests: XCTestCase {
         XCTAssertEqual(DiskSpaceSummary.kind(for: "System & other"), .system)
         XCTAssertNil(DiskSpaceSummary.kind(for: "Startup disk"))
     }
+
+    func testPromotesTrashHomebrewAndCloudStorageWithoutDoubleCounting() {
+        let children: [ScanItem] = [
+            ScanItem(
+                category: .disk,
+                title: "Homebrew",
+                detail: "",
+                impactLabel: "15",
+                impactBytes: Int64(15),
+                risk: .safe,
+                action: .none,
+                evidence: "du -sk /opt/homebrew",
+                isInformational: true,
+                isBreakdown: true,
+                revealPath: "/opt/homebrew"
+            ),
+            ScanItem(
+                category: .disk,
+                title: "Cloud storage",
+                detail: "",
+                impactLabel: "10",
+                impactBytes: Int64(10),
+                risk: .safe,
+                action: .none,
+                evidence: "du -sk ~/Library/CloudStorage",
+                isInformational: true,
+                isBreakdown: true,
+                revealPath: "/Users/tester/Library/CloudStorage"
+            ),
+            ScanItem(
+                category: .disk,
+                title: "Trash",
+                detail: "",
+                impactLabel: "12",
+                impactBytes: Int64(12),
+                risk: .safe,
+                action: .none,
+                evidence: "du -sk ~/.Trash",
+                isInformational: true,
+                isBreakdown: true,
+                revealPath: "/Users/tester/.Trash"
+            ),
+            ScanItem(
+                category: .disk,
+                title: "Other macOS and protected data",
+                detail: "",
+                impactLabel: "23",
+                impactBytes: Int64(23),
+                risk: .safe,
+                action: .none,
+                evidence: "",
+                isInformational: true,
+                isBreakdown: true
+            )
+        ]
+
+        let systemOther = ScanItem(
+            category: .disk,
+            title: "System & other",
+            detail: "",
+            impactLabel: "60",
+            impactBytes: Int64(60),
+            risk: .safe,
+            action: .none,
+            evidence: "",
+            isInformational: true,
+            isBreakdown: true,
+            children: children
+        )
+
+        var reportItems = items().filter { $0.title != "System & other" }
+        reportItems.append(systemOther)
+
+        let summary = DiskSpaceSummary.make(
+            items: reportItems,
+            disk: disk(used: 216),
+            includesProtectedFolders: true
+        )
+
+        XCTAssertEqual(summary.trashBytes, Int64(12))
+        XCTAssertEqual(DiskSpaceSummary.extractTrashBytes(from: reportItems), Int64(12))
+
+        // Applications (10) + Developer (20) + Homebrew (15) = 45
+        let apps = summary.groups.first { $0.kind == .apps }
+        XCTAssertEqual(apps?.bytes, Int64(45))
+        XCTAssertEqual(apps?.parts.first { $0.title == "Homebrew" }?.revealPath, "/opt/homebrew")
+
+        // Documents (5) + iCloud (1) + Cloud storage (10) + Trash (12) = 28
+        let files = summary.groups.first { $0.kind == .files }
+        XCTAssertEqual(files?.bytes, Int64(28))
+        XCTAssertEqual(files?.parts.first { $0.title == "Trash" }?.revealPath, "/Users/tester/.Trash")
+        XCTAssertEqual(
+            files?.parts.first { $0.title == "Cloud storage" }?.revealPath,
+            "/Users/tester/Library/CloudStorage"
+        )
+
+        // System-wide data (50) + remaining System & other (60 - 15 - 10 - 12 = 23) = 73
+        let system = summary.groups.first { $0.kind == .system }
+        XCTAssertEqual(system?.bytes, Int64(73))
+
+        // Total across all groups reconciles cleanly with usedBytes (216)
+        XCTAssertEqual(summary.groups.reduce(Int64(0)) { $0 + $1.bytes }, Int64(216))
+        XCTAssertEqual(summary.usedBytes, Int64(216))
+    }
+
+    func testPromotedCloudAndTrashMoveToAppDataWhenProtectedFoldersExcluded() {
+        let children: [ScanItem] = [
+            ScanItem(
+                category: .disk,
+                title: "Cloud storage",
+                detail: "",
+                impactLabel: "10",
+                impactBytes: Int64(10),
+                risk: .safe,
+                action: .none,
+                evidence: "",
+                isInformational: true,
+                isBreakdown: true
+            ),
+            ScanItem(
+                category: .disk,
+                title: "Trash",
+                detail: "",
+                impactLabel: "12",
+                impactBytes: Int64(12),
+                risk: .safe,
+                action: .none,
+                evidence: "",
+                isInformational: true,
+                isBreakdown: true
+            )
+        ]
+
+        let systemOther = ScanItem(
+            category: .disk,
+            title: "System & other",
+            detail: "",
+            impactLabel: "60",
+            impactBytes: Int64(60),
+            risk: .safe,
+            action: .none,
+            evidence: "",
+            isInformational: true,
+            isBreakdown: true,
+            children: children
+        )
+
+        let reportItems = [
+            breakdown("App data", 30),
+            systemOther
+        ]
+
+        let summary = DiskSpaceSummary.make(
+            items: reportItems,
+            disk: disk(used: 90),
+            includesProtectedFolders: false
+        )
+
+        let files = summary.groups.first { $0.kind == .files }
+        XCTAssertEqual(files?.isMeasured, false)
+        XCTAssertEqual(files?.bytes, Int64(0))
+
+        let appData = summary.groups.first { $0.kind == .appData }
+        XCTAssertEqual(appData?.bytes, Int64(52))
+        XCTAssertEqual(summary.trashBytes, Int64(12))
+        XCTAssertEqual(
+            summary.groups.filter(\.isMeasured).reduce(Int64(0)) { $0 + $1.bytes },
+            Int64(90)
+        )
+    }
 }

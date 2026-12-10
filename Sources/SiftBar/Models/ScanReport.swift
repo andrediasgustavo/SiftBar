@@ -187,7 +187,11 @@ struct ScanReport: Sendable {
                 isSlowRefresh: item.isSlowRefresh,
                 children: kept,
                 leftoverConfidence: item.leftoverConfidence,
-                revealPath: item.revealPath
+                revealPath: item.revealPath,
+                cpuPercent: item.cpuPercent,
+                isUnresponsive: item.isUnresponsive,
+                appBundlePath: item.appBundlePath,
+                stableKey: item.stableKey
             )
         }
 

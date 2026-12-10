@@ -8,12 +8,13 @@ struct SiftBarApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContentView()
+            MenuPopoverView()
                 .environmentObject(appState)
         } label: {
             Image(systemName: menuBarSymbol)
                 .accessibilityLabel(menuBarTitle)
         }
+        .menuBarExtraStyle(.window)
     }
 
     /// Accessibility label for the icon-only menu bar item. Counts live in the
@@ -21,17 +22,20 @@ struct SiftBarApp: App {
     private var menuBarTitle: String {
         guard let report = appState.report else { return "SiftBar" }
 
-        let findings = report.items.filter { !$0.isInformational }
-        let review = findings.filter { $0.risk != .safe }.count
-        return review == 0 ? "SiftBar, all clear" : "SiftBar, \(review) need review"
+        let summary = AttentionSummary.make(report: report, items: appState.activeItems)
+        return summary.attentionCount > 0
+            ? "SiftBar, \(summary.attentionCount) need attention"
+            : "SiftBar, all clear"
     }
 
     private var menuBarSymbol: String {
         if appState.isScanning { return "arrow.triangle.2.circlepath" }
 
-        if let report = appState.report,
-           report.items.contains(where: { !$0.isInformational && $0.risk == .dangerous }) {
-            return "exclamationmark.triangle.fill"
+        if let report = appState.report {
+            let summary = AttentionSummary.make(report: report, items: appState.activeItems)
+            if summary.hasCritical {
+                return "exclamationmark.triangle.fill"
+            }
         }
 
         return "line.3.horizontal.decrease"
@@ -57,6 +61,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             if arguments.contains("--demo-simulators") {
                 AppState.shared.addDemoSimulatorItems()
+            }
+            if arguments.contains("--demo-delta") {
+                AppState.shared.loadDemoDelta()
             }
             if arguments.contains("--demo-access") {
                 AppState.shared.presentAccessSheet()

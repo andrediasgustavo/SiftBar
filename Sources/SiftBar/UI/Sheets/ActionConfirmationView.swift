@@ -135,6 +135,10 @@ struct ActionConfirmationView: View {
             return "Leftover app data is moved to the Trash. Empty the Trash to free the space."
         }
 
+        if items.contains(where: { if case .trashAppComponent = $0.action { return true }; return false }) {
+            return "App files are moved to the Trash and can be restored from Finder. Empty the Trash to free the space."
+        }
+
         if items.contains(where: {
             if case .deleteSimulator = $0.action { return true }
             if case .deleteUnavailableSimulators = $0.action { return true }
